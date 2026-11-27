@@ -1,10 +1,13 @@
-# Entity Relationship Diagram — Project 1 (Foundation)
+# Entity Relationship Diagram — Technix
 
-Scope: auth domain (users, refresh tokens, password reset tokens, email change tokens) and
-catalog domain (products, categories, brands, product images, filterable specs). Project 2/3
-entities (cart, order) are intentionally excluded. CAPTCHA needs no table; Google sign-in and
-2FA are stored as columns on `users` — see "Google sign-in", "Two-factor authentication" and
-"Excluded" below.
+- **Project 1 (Foundation), V1–V7:** auth domain (users, refresh tokens, password reset tokens,
+  email change tokens) and catalog domain (products, categories, brands, product images,
+  filterable specs). CAPTCHA needs no table; Google sign-in and 2FA are stored as columns on
+  `users`. See "Google sign-in", "Two-factor authentication" and "Excluded" below.
+- **Project 2 (Commerce), V8:** cart, shipping, orders, payments, messaging. See
+  [Project 2 — Commerce](#project-2--commerce-v8) below.
+
+# Project 1 — Foundation (V1–V7)
 
 Catalog scope: Technix, an electronics retailer selling Laptops and Phones (2 top-level
 categories). Category-specific filterable specs (RAM, GPU, CPU, display size) use a
@@ -208,7 +211,7 @@ handle it.
 
 - **CAPTCHA** — stateless, verified server-side per request, no persistence needed.
 - **2FA recovery codes** — not built yet; would be a `user_recovery_codes` table (1 user : 0..N hashed codes).
-- **Order / ShoppingCart** — Project 2/3 scope.
+- **Order / ShoppingCart**: added in Project 2, see below.
 
 ## DBML (for dbdiagram.io)
 
@@ -355,4 +358,376 @@ Ref: category_specs.category_id > categories.category_id [delete: cascade]
 Ref: category_specs.spec_id > specs.spec_id [delete: cascade]
 Ref: product_spec_values.product_id > products.product_id [delete: cascade]
 Ref: product_spec_values.spec_id > specs.spec_id [delete: cascade]
+```
+
+# Project 2 — Commerce (V8)
+
+`USERS` and `PRODUCTS` are the P1 tables; only their keys are shown here.
+
+## Diagram
+
+```mermaid
+erDiagram
+    USERS {
+        bigint user_id PK
+    }
+    PRODUCTS {
+        bigint product_id PK
+        int stock_quantity "CHECK >= 0, last-resort oversell guard"
+    }
+    CART {
+        bigint cart_id PK
+        bigint user_id FK, UK "nullable, ON DELETE CASCADE"
+        varchar guest_token_hash UK "nullable, SHA-256 of the guest cookie"
+        timestamptz created_at "not null"
+        timestamptz updated_at "not null, guest carts expire from here"
+    }
+    CART_ITEM {
+        bigint cart_item_id PK
+        bigint cart_id FK "ON DELETE CASCADE"
+        bigint product_id FK "ON DELETE CASCADE"
+        int quantity "CHECK quantity > 0"
+        timestamptz added_at "not null"
+    }
+    SHIPPING_METHOD {
+        bigint shipping_method_id PK
+        varchar code UK "PARCEL_LOCKER, COURIER, STORE_PICKUP"
+        varchar name "not null"
+        numeric price "numeric(12,2), CHECK >= 0, VAT incl."
+        int min_days "not null"
+        int max_days "CHECK max_days >= min_days"
+        boolean active "not null, default true"
+    }
+    ORDERS {
+        bigint order_id PK
+        uuid order_ref UK "public id: URLs, emails, Stripe metadata"
+        bigint user_id FK "nullable, ON DELETE SET NULL"
+        varchar guest_token_hash "nullable, authorises guest confirmation page"
+        varchar idempotency_key UK "not null"
+        varchar status "plaintext, indexed, CHECK in state list"
+        text contact_email "encrypted"
+        text contact_phone "encrypted"
+        text first_name "encrypted"
+        text last_name "encrypted"
+        text ship_street "encrypted"
+        text ship_postal_code "encrypted"
+        text ship_city "encrypted"
+        varchar ship_country "ISO 3166-1 alpha-2, plaintext"
+        bigint shipping_method_id FK "ON DELETE RESTRICT"
+        varchar shipping_method_name "snapshot"
+        numeric shipping_price "snapshot, numeric(12,2)"
+        numeric subtotal "numeric(12,2)"
+        numeric total "CHECK total = subtotal + shipping_price"
+        char currency "EUR"
+        varchar tracking_number "nullable, set on SHIPPED"
+        bigint version "optimistic lock for status changes"
+        timestamptz created_at "plaintext, indexed"
+        timestamptz updated_at "not null"
+    }
+    ORDER_ITEM {
+        bigint order_item_id PK
+        bigint order_id FK "ON DELETE CASCADE"
+        bigint product_id FK "nullable, ON DELETE SET NULL"
+        varchar product_name "snapshot"
+        numeric unit_price "snapshot, VAT incl."
+        int quantity "CHECK quantity > 0"
+        numeric line_total "CHECK = unit_price * quantity"
+    }
+    ORDER_STATUS_HISTORY {
+        bigint history_id PK
+        bigint order_id FK "ON DELETE CASCADE"
+        varchar from_status "nullable on the first row"
+        varchar to_status "not null"
+        varchar source "USER, PAYMENT, SYSTEM"
+        varchar note "nullable, e.g. decline code"
+        timestamptz changed_at "not null"
+    }
+    PAYMENT {
+        bigint payment_id PK
+        bigint order_id FK, UK "ON DELETE CASCADE"
+        varchar stripe_payment_intent_id UK "plaintext, webhook looks it up"
+        varchar status "plaintext"
+        numeric amount "EUR; cents only at the Stripe call"
+        char currency "EUR"
+        text card_brand "encrypted"
+        text card_last4 "encrypted"
+        varchar failure_code "nullable, Stripe decline code"
+        varchar stripe_refund_id UK "nullable"
+        varchar refund_status "nullable"
+        timestamptz created_at "not null"
+        timestamptz updated_at "not null"
+    }
+    OUTBOX_EVENT {
+        uuid event_id PK "also the message id"
+        varchar aggregate_type "ORDER"
+        varchar aggregate_id "order_ref"
+        varchar event_type "e.g. payment.succeeded"
+        jsonb payload "no PII"
+        timestamptz created_at "not null"
+        timestamptz published_at "null = not sent yet"
+        int attempts "not null, default 0"
+    }
+    PROCESSED_EVENT {
+        varchar consumer PK "stripe-webhook, order-payment-status"
+        varchar event_id PK "Stripe evt_... or outbox uuid"
+        timestamptz processed_at "not null"
+    }
+
+    USERS ||--o| CART : "owns (logged in)"
+    CART ||--o{ CART_ITEM : "contains"
+    PRODUCTS ||--o{ CART_ITEM : "is in"
+    USERS |o--o{ ORDERS : "places"
+    SHIPPING_METHOD ||--o{ ORDERS : "ships"
+    ORDERS ||--|{ ORDER_ITEM : "contains"
+    PRODUCTS |o--o{ ORDER_ITEM : "snapshot of"
+    ORDERS ||--|{ ORDER_STATUS_HISTORY : "timeline"
+    ORDERS ||--o| PAYMENT : "paid by"
+```
+
+`OUTBOX_EVENT` and `PROCESSED_EVENT` have no foreign keys on purpose (see below).
+
+## Relationships — cardinality and modality
+
+| Relationship | Cardinality | Modality |
+|---|---|---|
+| User → Cart | 1 : 0..1 | Optional both sides. `cart.user_id` is unique, so a user has at most one cart |
+| Cart owner | user **xor** guest | `CHECK (num_nonnulls(user_id, guest_token_hash) = 1)`: exactly one owner, never both, never none |
+| Cart → CartItem | 1 : 0..N | Mandatory on item side. `UNIQUE (cart_id, product_id)`: adding the same product again raises the quantity |
+| Product → CartItem | 1 : 0..N | Mandatory on item side |
+| User → Order | 0..1 : 0..N | Optional on order side: guest orders, and orders whose user deleted the account. `CHECK (NOT (user_id IS NOT NULL AND guest_token_hash IS NOT NULL))`: never both owners |
+| ShippingMethod → Order | 1 : 0..N | Mandatory on order side. `RESTRICT`: a used method is deactivated (`active = false`), never deleted |
+| Order → OrderItem | 1 : 1..N | Mandatory both sides (an order without lines is never written; the DB can't enforce ≥1 without a trigger) |
+| Product → OrderItem | 0..1 : 0..N | Optional on item side: the snapshot survives a deleted product |
+| Order → OrderStatusHistory | 1 : 1..N | The first row is written together with the order |
+| Order → Payment | 1 : 0..1 | Optional: a payment row appears once the PaymentIntent exists. `payment.order_id` is unique |
+
+## Design notes
+
+**Cart**
+- One `cart` table for guests and users, not two tables. The item logic is the same, and a merge
+  on login only moves `cart_item` rows.
+- The guest cookie holds a random token; the DB stores only its SHA-256 hash (same pattern as
+  refresh tokens), so a DB leak doesn't expose live carts.
+- `cart_item` has **no price column**. The server reads the current price from `products`, so a
+  client can't send one.
+
+**Orders**
+- **Snapshot:** `order_item` copies name and unit price, and `orders` copies the address and the
+  shipping method. A price change tomorrow doesn't rewrite yesterday's order.
+- `order_ref` (UUID) is the public id. The sequential `order_id` never leaves the backend, so
+  order numbers can't be guessed.
+- `idempotency_key` is unique: the same checkout request sent twice creates one order.
+- `version` lets the state machine reject a status change based on a stale read (consumer and
+  user cancel at the same moment).
+- `CHECK total = subtotal + shipping_price` and `CHECK line_total = unit_price * quantity` are a
+  backstop: a calculator bug fails the insert instead of storing wrong money.
+- Status values: `PENDING_PAYMENT`, `PAYMENT_SUCCESSFUL`, `PAYMENT_FAILED`, `PROCESSING`,
+  `SHIPPED`, `DELIVERED`, `CANCELLED`, `REFUND_PENDING`, `REFUNDED`. The CHECK only lists them;
+  which transitions are legal lives in the order module (state machine).
+
+**Money**
+- EUR, `numeric(12,2)`, prices VAT-inclusive (B2C). Shipping is VAT-inclusive too: in EU B2C
+  sales shipping follows the VAT rate of the goods. No VAT breakdown is stored in P2.
+
+**Encryption at rest (step 3)**
+- Encrypted columns are `text` from their first migration: the ciphertext (`v1:` + base64) is
+  longer than the plaintext, so `varchar(n)` would truncate it.
+- Encrypted columns can't be filtered, sorted or indexed. Plaintext on purpose: `status`,
+  `created_at`, `order_ref`, `stripe_payment_intent_id` (the webhook looks it up), money columns
+  (totals and filters), `ship_country` (2-letter code, not personal on its own).
+- The `users` address and phone columns get the same treatment in step 3 (a later migration, V9+).
+
+**Payment**
+- Never the card number or CVC: only Stripe ids, status, brand and last 4 digits.
+- One payment per order (`order_id` unique). A declined card is retried on the **same**
+  PaymentIntent (client-confirm flow), so no second row is needed.
+
+**Messaging**
+- `outbox_event` is written in the same transaction as the payment update, and a relay publishes
+  it to RabbitMQ afterwards. `published_at IS NULL` = still to send.
+- `processed_event` has primary key `(consumer, event_id)`. `INSERT … ON CONFLICT DO NOTHING`
+  tells a handler atomically whether it has already seen an event: 1 row inserted = new, 0 =
+  duplicate. The webhook and the queue consumer use the same table with a different `consumer`.
+- No FKs on these two: they are infrastructure logs, `event_id` is often a Stripe id with no
+  row of ours, and an FK would make the relay block on order-row locks.
+
+**Stock**
+- No reservation table: `products.stock_quantity` is decremented when the order is placed, and
+  restored on failure or cancel. `CHECK stock_quantity >= 0` is the last-resort guard against
+  overselling.
+
+**Account deletion**
+- `cart.user_id ON DELETE CASCADE`: the cart goes with the account.
+- `orders.user_id ON DELETE SET NULL`: orders, lines, payments and history stay. The accountant
+  still sees amounts, items and payment status. The encrypted contact snapshot stays too, because
+  accounting law requires keeping sales records (Estonia: 7 years).
+
+## Indexes (beyond PK/unique)
+
+- `orders(user_id, created_at DESC)`: order history list
+- `orders(user_id, status)`: status filter
+- `orders(created_at) WHERE status = 'PENDING_PAYMENT'`: job that expires unpaid orders
+- `order_item(order_id)`, `order_status_history(order_id, changed_at)`
+- `cart(updated_at) WHERE guest_token_hash IS NOT NULL`: guest-cart cleanup job
+- `outbox_event(created_at) WHERE published_at IS NULL`: relay picks the oldest unsent rows
+
+## DBML (for dbdiagram.io)
+
+```dbml
+// P1 tables, keys only, so the refs below resolve (full definitions are in the P1 block above)
+Table users {
+  user_id bigint [pk]
+}
+
+Table products {
+  product_id bigint [pk]
+}
+
+Table cart {
+  cart_id bigint [pk, increment]
+  user_id bigint [unique, null]
+  guest_token_hash varchar(64) [unique, null, note: 'SHA-256 of the guest cookie token']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+  Note: 'CHECK num_nonnulls(user_id, guest_token_hash) = 1'
+
+  indexes {
+    updated_at [note: 'partial: WHERE guest_token_hash IS NOT NULL']
+  }
+}
+
+Table cart_item {
+  cart_item_id bigint [pk, increment]
+  cart_id bigint [not null]
+  product_id bigint [not null]
+  quantity int [not null, note: 'CHECK quantity > 0']
+  added_at timestamptz [not null]
+
+  indexes {
+    (cart_id, product_id) [unique]
+  }
+}
+
+Table shipping_method {
+  shipping_method_id bigint [pk, increment]
+  code varchar(30) [unique, not null]
+  name varchar(100) [not null]
+  price numeric(12,2) [not null, note: 'CHECK price >= 0, VAT incl.']
+  min_days int [not null]
+  max_days int [not null, note: 'CHECK max_days >= min_days']
+  active boolean [not null, default: true]
+}
+
+Table orders {
+  order_id bigint [pk, increment]
+  order_ref uuid [unique, not null]
+  user_id bigint [null]
+  guest_token_hash varchar(64) [null]
+  idempotency_key varchar(100) [unique, not null]
+  status varchar(30) [not null]
+  contact_email text [not null, note: 'encrypted']
+  contact_phone text [not null, note: 'encrypted']
+  first_name text [not null, note: 'encrypted']
+  last_name text [not null, note: 'encrypted']
+  ship_street text [not null, note: 'encrypted']
+  ship_postal_code text [not null, note: 'encrypted']
+  ship_city text [not null, note: 'encrypted']
+  ship_country char(2) [not null]
+  shipping_method_id bigint [not null]
+  shipping_method_name varchar(100) [not null]
+  shipping_price numeric(12,2) [not null]
+  subtotal numeric(12,2) [not null]
+  total numeric(12,2) [not null, note: 'CHECK total = subtotal + shipping_price']
+  currency char(3) [not null, default: 'EUR']
+  tracking_number varchar(50) [null]
+  version bigint [not null, default: 0]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+  Note: 'CHECK NOT (user_id IS NOT NULL AND guest_token_hash IS NOT NULL)'
+
+  indexes {
+    (user_id, created_at)
+    (user_id, status)
+    created_at [note: "partial: WHERE status = 'PENDING_PAYMENT'"]
+  }
+}
+
+Table order_item {
+  order_item_id bigint [pk, increment]
+  order_id bigint [not null]
+  product_id bigint [null]
+  product_name varchar(255) [not null]
+  unit_price numeric(12,2) [not null]
+  quantity int [not null, note: 'CHECK quantity > 0']
+  line_total numeric(12,2) [not null, note: 'CHECK line_total = unit_price * quantity']
+
+  indexes {
+    order_id
+  }
+}
+
+Table order_status_history {
+  history_id bigint [pk, increment]
+  order_id bigint [not null]
+  from_status varchar(30) [null]
+  to_status varchar(30) [not null]
+  source varchar(20) [not null]
+  note varchar(255) [null]
+  changed_at timestamptz [not null]
+
+  indexes {
+    (order_id, changed_at)
+  }
+}
+
+Table payment {
+  payment_id bigint [pk, increment]
+  order_id bigint [unique, not null]
+  stripe_payment_intent_id varchar(255) [unique, not null]
+  status varchar(30) [not null]
+  amount numeric(12,2) [not null]
+  currency char(3) [not null, default: 'EUR']
+  card_brand text [null, note: 'encrypted']
+  card_last4 text [null, note: 'encrypted']
+  failure_code varchar(100) [null]
+  stripe_refund_id varchar(255) [unique, null]
+  refund_status varchar(30) [null]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+}
+
+Table outbox_event {
+  event_id uuid [pk]
+  aggregate_type varchar(50) [not null]
+  aggregate_id varchar(100) [not null]
+  event_type varchar(100) [not null]
+  payload jsonb [not null]
+  created_at timestamptz [not null]
+  published_at timestamptz [null]
+  attempts int [not null, default: 0]
+
+  indexes {
+    created_at [note: 'partial: WHERE published_at IS NULL']
+  }
+}
+
+Table processed_event {
+  consumer varchar(50) [not null]
+  event_id varchar(255) [not null]
+  processed_at timestamptz [not null]
+
+  indexes {
+    (consumer, event_id) [pk]
+  }
+}
+
+Ref: cart.user_id - users.user_id [delete: cascade]
+Ref: cart_item.cart_id > cart.cart_id [delete: cascade]
+Ref: cart_item.product_id > products.product_id [delete: cascade]
+Ref: orders.user_id > users.user_id [delete: set null]
+Ref: orders.shipping_method_id > shipping_method.shipping_method_id [delete: restrict]
+Ref: order_item.order_id > orders.order_id [delete: cascade]
+Ref: order_item.product_id > products.product_id [delete: set null]
+Ref: order_status_history.order_id > orders.order_id [delete: cascade]
+Ref: payment.order_id - orders.order_id [delete: cascade]
 ```
