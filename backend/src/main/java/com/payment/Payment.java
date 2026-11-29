@@ -1,4 +1,4 @@
-package com.checkout;
+package com.payment;
 
 import jakarta.persistence.*;
 import lombok.AccessLevel;
