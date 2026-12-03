@@ -60,6 +60,8 @@ public abstract class IntegrationTestBase {
         registry.add("recaptcha.secret", () -> "test");
         registry.add("google.client-id", () -> "test-client-id");
         registry.add("totp.encryption-key", () -> "integration-test-only-totp-encryption-key");
+        // 32 bytes, base64 ("integration-test-only-data-key!!"); fixed so test runs are reproducible
+        registry.add("app.data-encryption-key", () -> "aW50ZWdyYXRpb24tdGVzdC1vbmx5LWRhdGEta2V5ISE=");
         registry.add("spring.rabbitmq.host", RABBIT::getHost);
         registry.add("spring.rabbitmq.port", RABBIT::getAmqpPort);
         registry.add("spring.rabbitmq.username", RABBIT::getAdminUsername);
