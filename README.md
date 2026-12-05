@@ -147,6 +147,8 @@ The details are in [tests.md](tests.md).
 - Rating filter
 - Product image upload (images are seeded URLs)
 
-## Disclaimer
+## About AI
 
-This project was built with the help of an AI assistant (Claude by Anthropic), used as a tutor and pair programmer. It explained concepts, reviewed code and wrote parts of the implementation. **All design and architecture decisions were made by me, Lauri Musto**, and I am responsible for the final result.
+I built this project myself. All the design decisions are mine: the database, the cart, the orders, payments, encryption. I wrote the main logic and I can explain every line in here.
+
+I used Claude (an AI by Anthropic) like a tutor. It asked me questions until I understood things, checked my code and pointed out mistakes. When I asked, it also wrote the boring parts (config, Docker, DTOs, test setup) and some bigger pieces, which I went through and fixed up myself. In the end it's my project and my responsibility.
