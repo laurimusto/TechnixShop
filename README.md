@@ -1,4 +1,4 @@
-# Technix — online electronics shop · v1.2
+# Technix — online electronics shop · v1.3
 
 Technix is a B2C e-commerce platform for **laptops and phones**. This is Project 1 (Foundation):
 secure user accounts, the database, and a product catalog with browsing, filtering and search.
