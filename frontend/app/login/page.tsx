@@ -12,6 +12,7 @@ export default function LoginPage() {
   const { email, login, googleLogin, twoFactorPending } = useShop();
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [shaking, setShaking] = useState(false);
 
   // once a session exists (after login here, or restored from the refresh cookie), leave this page.
   // replace (not push) so the Back button doesn't return to the login form.
@@ -26,7 +27,9 @@ export default function LoginPage() {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     setSubmitting(true);
-    setError((await login(String(form.get("email")), String(form.get("password")))) ?? "");
+    const message = (await login(String(form.get("email")), String(form.get("password")))) ?? "";
+    setError(message);
+    if (message) setShaking(true);
     setSubmitting(false);
   }
 
@@ -36,7 +39,13 @@ export default function LoginPage() {
 
   return (
     <AuthCard title="Log in" subtitle="Welcome back to Technix.">
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      {/* shake on failed login. onAnimationEnd removes the class so the next fail shakes again,
+          target check so a child animation ending doesnt stop it early */}
+      <form
+        onSubmit={handleSubmit}
+        onAnimationEnd={(e) => e.target === e.currentTarget && setShaking(false)}
+        className={`flex flex-col gap-4 ${shaking ? "animate-shake" : ""}`}
+      >
         <Field label="Email" name="email" type="email" required autoComplete="email" />
         <div className="flex flex-col gap-1.5">
           <Field label="Password" name="password" type="password" required autoComplete="current-password" />
@@ -68,18 +77,25 @@ function TwoFactorStep() {
   const { verifyTwoFactor, cancelTwoFactor } = useShop();
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [shaking, setShaking] = useState(false);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const code = String(new FormData(e.currentTarget).get("code")).replace(/\s/g, "");
     setSubmitting(true);
-    setError((await verifyTwoFactor(code)) ?? "");
+    const message = (await verifyTwoFactor(code)) ?? "";
+    setError(message);
+    if (message) setShaking(true);
     setSubmitting(false);
   }
 
   return (
     <AuthCard title="Two-factor authentication" subtitle="Enter the 6-digit code from your authenticator app.">
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <form
+        onSubmit={handleSubmit}
+        onAnimationEnd={(e) => e.target === e.currentTarget && setShaking(false)}
+        className={`flex flex-col gap-4 ${shaking ? "animate-shake" : ""}`}
+      >
         {/* numeric keyboard on phones; "one-time-code" lets browsers/OS offer the code */}
         <Field
           label="Code"
