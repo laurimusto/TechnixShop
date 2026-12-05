@@ -1,5 +1,6 @@
 package com.order;
 
+import com.security.EncryptedStringConverter;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -49,12 +50,25 @@ public class Order {
 
     // --- Contact + shipping address. Personal data -> encrypted at rest in step 3 (AttributeConverter).
     // That's why they're TEXT in the DB: ciphertext is longer than the plain value.
+    @Convert(converter = EncryptedStringConverter.class)
     private String contactEmail;
+
+    @Convert(converter = EncryptedStringConverter.class)
     private String contactPhone;
+
+    @Convert(converter = EncryptedStringConverter.class)
     private String firstName;
+
+    @Convert(converter = EncryptedStringConverter.class)
     private String lastName;
+
+    @Convert(converter = EncryptedStringConverter.class)
     private String shipStreet;
+
+    @Convert(converter = EncryptedStringConverter.class)
     private String shipPostalCode;
+
+    @Convert(converter = EncryptedStringConverter.class)
     private String shipCity;
 
     // CHAR(2) in DB (e.g. "EE"). Without @JdbcTypeCode, Hibernate expects VARCHAR and `validate` fails

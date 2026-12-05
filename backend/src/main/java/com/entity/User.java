@@ -1,6 +1,7 @@
 package com.entity;
 
 import com.enums.Role;
+import com.security.EncryptedStringConverter;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -51,9 +52,14 @@ public class User {
     // Profile - all optional (see V5 migration). Strings, because none of them are ever used for maths.
     private String firstName;
     private String lastName;
+    // address + phone encrypted at rest (V9 made them TEXT, V10 encrypted old rows)
+    @Convert(converter = EncryptedStringConverter.class)
     private String phone;
+    @Convert(converter = EncryptedStringConverter.class)
     private String street;
+    @Convert(converter = EncryptedStringConverter.class)
     private String postalCode;
+    @Convert(converter = EncryptedStringConverter.class)
     private String city;
     private String country;
 

@@ -1,5 +1,6 @@
 package com.payment;
 
+import com.security.EncryptedStringConverter;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -29,8 +30,10 @@ public class Payment {
     @JdbcTypeCode(SqlTypes.CHAR)
     private String currency;
 
+    @Convert(converter = EncryptedStringConverter.class)
     private String cardBrand;
 
+    @Convert(converter = EncryptedStringConverter.class)
     private String cardLast4;
 
     private String failureCode;
