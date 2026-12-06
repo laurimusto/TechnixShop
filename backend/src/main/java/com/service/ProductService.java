@@ -84,12 +84,27 @@ public class ProductService {
             }
         }
         Page<Product> products = productRepository.findAll(spec, pageable);
-
         List<Long> productIds = products.map(Product::getProductId).toList();
         // one batch query for the whole page instead of one query per product
-        Map<Long, String> imageUrlByProductId = productImageRepository.findByProduct_ProductIdInOrderByDisplayOrderAsc(productIds).stream()
-                .collect(Collectors.toMap(image -> image.getProduct().getProductId(), ProductImage::getUrl, (first, second) -> first));
+        Map<Long, String> imageUrlByProductId = firstImageUrls(productIds);
 
         return products.map(product -> ProductResponseMapper.from(product, imageUrlByProductId.get(product.getProductId())));
+    }
+
+    public List<ProductResponseDTO> findByIds(Iterable<Long> ids) {
+        List<Product> products = productRepository.findAllById(ids);
+        List<Long> productIds = products.stream().map(Product::getProductId).toList();
+        Map<Long, String> imageUrlByProductId = firstImageUrls(productIds);
+        return products.stream()
+                .map(product -> ProductResponseMapper.from(product, imageUrlByProductId.get(product.getProductId()))).toList();
+    }
+
+    //helper to map images to product ids to reduce duplicate code.
+    private Map<Long, String> firstImageUrls(List<Long> productIds) {
+        return productImageRepository.findByProduct_ProductIdInOrderByDisplayOrderAsc(productIds)
+                .stream()
+                .collect(Collectors.toMap(
+                        image -> image.getProduct()
+                                .getProductId(), ProductImage::getUrl, (first, second) -> first));
     }
 }
