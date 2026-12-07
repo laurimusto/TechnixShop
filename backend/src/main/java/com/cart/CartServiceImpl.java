@@ -1,4 +1,123 @@
 package com.cart;
 
-public class CartServiceImpl {
+import com.dto.product.ProductResponseDTO;
+import com.exception.ResourceNotFoundException;
+import com.security.TokenHashing;
+import com.service.ProductService;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+@Service
+public class CartServiceImpl implements CartService {
+
+    private final CartRepository cartRepository;
+    private final ProductService productService;
+
+    public CartServiceImpl(CartRepository cartRepository, ProductService productService) {
+        this.cartRepository = cartRepository;
+        this.productService = productService;
+    }
+
+    @Override
+    public CartResult getCart(Long userId, String rawGuestToken) {
+        findCart(userId, rawGuestToken);
+        return null;
+    }
+
+    @Transactional
+    @Override
+    public CartResult addItem(Long userId, String rawGuestToken, AddItemRequestDTO request) {
+        // unknown product = 404 here, instead of a null product in toCartDto or an fk error on commit
+        if (productService.findByIds(List.of(request.productId())).isEmpty()) {
+            throw new ResourceNotFoundException("Product not found");
+        }
+        Optional<Cart> cartFound = findCart(userId, rawGuestToken);
+        String newGuestToken = null;
+        Cart cart;
+        if (cartFound.isPresent()) {
+            cart = cartFound.get();
+        } else if (userId != null) {
+            cart = cartRepository.save(Cart.forUser(userId));
+        } else {
+            newGuestToken = TokenHashing.generateRawToken();
+            cart = cartRepository.save(Cart.forGuest(TokenHashing.sha256(newGuestToken)));
+        }
+        Optional<CartItem> existingItem = cart.getItems().stream()
+                .filter(item -> item.getProductId().equals(request.productId()))
+                .findFirst();
+
+        // same product again raises the quantity, a second row would break UNIQUE (cart_id, product_id)
+        if (existingItem.isPresent()) {
+            existingItem.get().increaseQuantity(request.quantity());
+        } else {
+            cart.getItems().add(CartItem.of(cart, request.productId(), request.quantity()));
+        }
+        return new CartResult(toCartDto(cart), newGuestToken, false);
+    }
+
+    @Override
+    public CartResult updateQuantity(Long userId, String rawGuestToken, Long productId, int quantity) {
+        return null;
+    }
+
+    @Override
+    public CartResult removeItem(Long userId, String rawGuestToken, Long productId) {
+        return null;
+    }
+
+    private Optional<Cart> findCart(Long userId, String rawGuestToken) {
+        if (userId != null) {
+            return cartRepository.findByUserId(userId);
+        } else if (rawGuestToken != null) {
+            return cartRepository.findByGuestTokenHash(TokenHashing.sha256(rawGuestToken));
+        } else {
+            return Optional.empty();
+        }
+
+    }
+
+    private CartDTO toCartDto(Cart cart) {
+        List<Long> productIds = cart.getItems().stream().map(CartItem::getProductId).toList();
+        Map<Long, ProductResponseDTO> products = productsById(productIds);
+        List<CartLineDTO> lines = cart.getItems().stream()
+                .map(item -> {
+                    ProductResponseDTO product = products.get(item.getProductId());
+                    BigDecimal lineTotal = product.price().multiply(BigDecimal.valueOf(item.getQuantity()));
+                    return new CartLineDTO(
+                            product.productId(),
+                            product.name(),
+                            product.imageUrl(),
+                            product.price(),
+                            item.getQuantity(),
+                            lineTotal,
+                            product.stockQuantity());
+                })
+                .toList();
+
+        BigDecimal total = lines.stream()
+                .map(CartLineDTO::lineTotal)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        int itemCount = lines.stream()
+                .mapToInt(CartLineDTO::quantity)
+                .sum();
+
+        return new CartDTO(lines, itemCount, total, List.of());
+
+
+    }
+
+    // one query for all products in the cart, then look each line up by id
+    private Map<Long, ProductResponseDTO> productsById(List<Long> productIds) {
+        return productService.findByIds(productIds).stream()
+                .collect(Collectors.toMap(ProductResponseDTO::productId, Function.identity()));
+    }
+
 }

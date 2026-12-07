@@ -1,9 +1,11 @@
 package com.cart;
 
+import com.exception.CartQuantityLimitException;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.CreationTimestamp;
 
 import java.time.Instant;
 
@@ -26,5 +28,21 @@ public class CartItem {
 
     private int quantity;
 
+    @CreationTimestamp
     private Instant addedAt;
+
+    public static CartItem of(Cart cart, Long productId, int quantity){
+        CartItem cartItem = new CartItem();
+        cartItem.cart = cart;
+        cartItem.productId = productId;
+        cartItem.quantity = quantity;
+        return cartItem;
+    }
+
+    public void increaseQuantity(int amount) {
+        if((quantity + amount) > 99) {
+            throw new CartQuantityLimitException("Maximum quantity is 99");
+        }
+        quantity = quantity + amount;
+    }
 }

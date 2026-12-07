@@ -159,6 +159,12 @@ public class GlobalExceptionHandler {
         return createErrorResponse(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage());
     }
 
+    @ExceptionHandler(CartQuantityLimitException.class)
+    public ResponseEntity<ErrorResponseDTO> handleCartQuantityLimit(CartQuantityLimitException ex) {
+        log.info("Cart quantity limit: {}", ex.getMessage());
+        return createErrorResponse(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorResponseDTO> handleMalformedRequestBody(HttpMessageNotReadableException ex) {
         log.info("Malformed request body: {}", ex.getMessage());
