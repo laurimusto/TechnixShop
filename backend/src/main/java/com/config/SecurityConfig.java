@@ -54,6 +54,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/categories", "/search", "/search/suggestions").permitAll()
                         // Docker health check and monitoring; only health is exposed (application.properties)
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
+                        // cart works for guests too: no jwt = guest, identified by the cart cookie.
+                        // an expired jwt still gets 401 from the filter, so it never falls back to a guest cart
+                        .requestMatchers("/cart", "/cart/**").permitAll()
                         // Spring forwards unhandled errors here; blocking it would turn every error into 401
                         .requestMatchers("/error").permitAll()
                         .anyRequest().authenticated())
@@ -72,7 +75,7 @@ public class SecurityConfig {
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(List.of(frontendUrl));
-        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         configuration.setAllowCredentials(true);
 
