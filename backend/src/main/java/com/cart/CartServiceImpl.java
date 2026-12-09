@@ -25,10 +25,19 @@ public class CartServiceImpl implements CartService {
         this.productService = productService;
     }
 
+    // readOnly: items are lazy, so they load inside this transaction. nothing changes, so no dirty check at the end
+    @Transactional(readOnly = true)
     @Override
     public CartResult getCart(Long userId, String rawGuestToken) {
-        findCart(userId, rawGuestToken);
-        return null;
+        Optional<Cart> cartFound = findCart(userId, rawGuestToken);
+        if (cartFound.isPresent()) {
+            return new CartResult(toCartDto(cartFound.get()), null, false);
+        }
+        // no cart = empty cart. never create one on GET, bots would fill the table with empty carts
+        CartDTO emptyCart = new CartDTO(List.of(), 0, BigDecimal.ZERO, List.of());
+        // guest sent a token but the cart is gone (cleaned up), so the cookie is dead, tell the controller to clear it
+        boolean deadGuestToken = userId == null && rawGuestToken != null;
+        return new CartResult(emptyCart, null, deadGuestToken);
     }
 
     @Transactional
@@ -62,14 +71,31 @@ public class CartServiceImpl implements CartService {
         return new CartResult(toCartDto(cart), newGuestToken, false);
     }
 
+    @Transactional
     @Override
     public CartResult updateQuantity(Long userId, String rawGuestToken, Long productId, int quantity) {
-        return null;
+        Optional<Cart> foundCart = findCart(userId, rawGuestToken);
+
+        if (foundCart.isEmpty()) throw new ResourceNotFoundException("Cart not found!");
+
+        Optional<CartItem> existingItem = foundCart.get().getItems().stream()
+                .filter(item -> item.getProductId().equals(productId))
+                .findFirst();
+        if (existingItem.isEmpty()) throw new ResourceNotFoundException("Item not found!");
+        existingItem.get().changeQuantity(quantity);
+
+        return new CartResult(toCartDto(foundCart.get()), null, false);
+
     }
 
+    @Transactional
     @Override
     public CartResult removeItem(Long userId, String rawGuestToken, Long productId) {
-        return null;
+        Optional<Cart> foundCart = findCart(userId, rawGuestToken);
+        if (foundCart.isEmpty()) throw new ResourceNotFoundException("Cart not found!");
+        foundCart.get().getItems().removeIf(item -> item.getProductId().equals(productId));
+
+        return new CartResult(toCartDto(foundCart.get()), null, false);
     }
 
     private Optional<Cart> findCart(Long userId, String rawGuestToken) {

@@ -45,4 +45,11 @@ public class CartItem {
         }
         quantity = quantity + amount;
     }
+
+    public void changeQuantity(int amount) {
+        if (amount < 1 || amount > 99) {
+            throw new CartQuantityLimitException("Maximum quantity is 99 and minimum is 1");
+        }
+        quantity = amount;
+    }
 }
