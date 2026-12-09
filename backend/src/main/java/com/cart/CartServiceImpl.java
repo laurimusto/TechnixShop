@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -26,19 +27,20 @@ public class CartServiceImpl implements CartService {
         this.productService = productService;
     }
 
-    // readOnly: items are lazy, so they load inside this transaction. nothing changes, so no dirty check at the end
-    @Transactional(readOnly = true)
+    // not readOnly anymore: the first GET after login can run the merge, and that writes.
+    // readOnly would skip the flush (merge silently lost) or postgres would reject the write
+    @Transactional
     @Override
     public CartResult getCart(Long userId, String rawGuestToken) {
+        List<String> notices = mergeGuestCart(userId, rawGuestToken);
         Optional<Cart> cartFound = findCart(userId, rawGuestToken);
         if (cartFound.isPresent()) {
-            return new CartResult(toCartDto(cartFound.get()), null, false);
+            return new CartResult(toCartDto(cartFound.get(), notices), null, isLoggedInWithGuestCookie(userId, rawGuestToken));
         }
         // no cart = empty cart. never create one on GET, bots would fill the table with empty carts
-        CartDTO emptyCart = new CartDTO(List.of(), 0, BigDecimal.ZERO, List.of());
-        // guest sent a token but the cart is gone (cleaned up), so the cookie is dead, tell the controller to clear it
-        boolean deadGuestToken = userId == null && rawGuestToken != null;
-        return new CartResult(emptyCart, null, deadGuestToken);
+        CartDTO emptyCart = new CartDTO(List.of(), 0, BigDecimal.ZERO, notices);
+        // a token with no cart behind it is dead (cleaned up or already merged), tell the controller to clear it
+        return new CartResult(emptyCart, null, rawGuestToken != null);
     }
 
     @Transactional
@@ -46,6 +48,7 @@ public class CartServiceImpl implements CartService {
     public CartResult addItem(Long userId, String rawGuestToken, AddItemRequestDTO request) {
         // unknown product = 404 here, instead of a null product in toCartDto or an fk error on commit
         ProductResponseDTO product = findProduct(request.productId());
+        List<String> notices = mergeGuestCart(userId, rawGuestToken);
         Optional<Cart> cartFound = findCart(userId, rawGuestToken);
         String newGuestToken = null;
         Cart cart;
@@ -71,12 +74,13 @@ public class CartServiceImpl implements CartService {
         } else {
             cart.getItems().add(CartItem.of(cart, request.productId(), request.quantity()));
         }
-        return new CartResult(toCartDto(cart), newGuestToken, false);
+        return new CartResult(toCartDto(cart, notices), newGuestToken, isLoggedInWithGuestCookie(userId, rawGuestToken));
     }
 
     @Transactional
     @Override
     public CartResult updateQuantity(Long userId, String rawGuestToken, Long productId, int quantity) {
+        List<String> notices = mergeGuestCart(userId, rawGuestToken);
         Optional<Cart> foundCart = findCart(userId, rawGuestToken);
 
         if (foundCart.isEmpty()) throw new ResourceNotFoundException("Cart not found!");
@@ -88,18 +92,73 @@ public class CartServiceImpl implements CartService {
         checkStock(findProduct(productId), quantity);
         existingItem.get().changeQuantity(quantity);
 
-        return new CartResult(toCartDto(foundCart.get()), null, false);
+        return new CartResult(toCartDto(foundCart.get(), notices), null, isLoggedInWithGuestCookie(userId, rawGuestToken));
 
     }
 
     @Transactional
     @Override
     public CartResult removeItem(Long userId, String rawGuestToken, Long productId) {
+        List<String> notices = mergeGuestCart(userId, rawGuestToken);
         Optional<Cart> foundCart = findCart(userId, rawGuestToken);
         if (foundCart.isEmpty()) throw new ResourceNotFoundException("Cart not found!");
         foundCart.get().getItems().removeIf(item -> item.getProductId().equals(productId));
 
-        return new CartResult(toCartDto(foundCart.get()), null, false);
+        return new CartResult(toCartDto(foundCart.get(), notices), null, isLoggedInWithGuestCookie(userId, rawGuestToken));
+    }
+
+    // jwt + guest cookie = they just logged in and had a guest cart. after this request the cookie is done
+    private boolean isLoggedInWithGuestCookie(Long userId, String rawGuestToken) {
+        return userId != null && rawGuestToken != null;
+    }
+
+    // runs inside the caller's transaction. if anything fails it all rolls back,
+    // the guest cart and cookie stay, and the next cart request tries again
+    private List<String> mergeGuestCart(Long userId, String rawGuestToken) {
+        if (!isLoggedInWithGuestCookie(userId, rawGuestToken)) {
+            return List.of();
+        }
+        // FOR UPDATE: a second tab waits here, then finds the row gone and skips
+        Optional<Cart> guestCartFound = cartRepository.findByGuestTokenHashForUpdate(TokenHashing.sha256(rawGuestToken));
+        if (guestCartFound.isEmpty()) {
+            return List.of();
+        }
+        Cart guestCart = guestCartFound.get();
+        Cart userCart = cartRepository.findByUserId(userId)
+                .orElseGet(() -> cartRepository.save(Cart.forUser(userId)));
+
+        List<Long> productIds = guestCart.getItems().stream().map(CartItem::getProductId).toList();
+        Map<Long, ProductResponseDTO> products = productsById(productIds);
+        List<String> notices = new ArrayList<>();
+
+        for (CartItem guestItem : guestCart.getItems()) {
+            ProductResponseDTO product = products.get(guestItem.getProductId());
+            Optional<CartItem> userItem = userCart.getItems().stream()
+                    .filter(item -> item.getProductId().equals(guestItem.getProductId()))
+                    .findFirst();
+
+            // stock 0: drop the line, also the user's own line for it, it can't be bought anyway
+            if (product.stockQuantity() <= 0) {
+                userItem.ifPresent(item -> userCart.getItems().remove(item));
+                notices.add(product.name() + " is out of stock and was removed from your cart");
+                continue;
+            }
+            // clamp, don't fail: login must never break because of the cart
+            int quantity = guestItem.getQuantity();
+            if (quantity > product.stockQuantity()) {
+                quantity = product.stockQuantity();
+                notices.add("Only " + quantity + " of " + product.name() + " left, quantity reduced");
+            }
+            // newest wins: guest cart is the latest thing they did, so its quantity replaces the user's
+            if (userItem.isPresent()) {
+                userItem.get().changeQuantity(quantity);
+            } else {
+                userCart.getItems().add(CartItem.of(userCart, guestItem.getProductId(), quantity));
+            }
+        }
+        // cascade + orphanRemoval delete the guest items with it
+        cartRepository.delete(guestCart);
+        return notices;
     }
 
     private ProductResponseDTO findProduct(Long productId) {
@@ -126,7 +185,7 @@ public class CartServiceImpl implements CartService {
 
     }
 
-    private CartDTO toCartDto(Cart cart) {
+    private CartDTO toCartDto(Cart cart, List<String> notices) {
         List<Long> productIds = cart.getItems().stream().map(CartItem::getProductId).toList();
         Map<Long, ProductResponseDTO> products = productsById(productIds);
         List<CartLineDTO> lines = cart.getItems().stream()
@@ -152,7 +211,7 @@ public class CartServiceImpl implements CartService {
                 .mapToInt(CartLineDTO::quantity)
                 .sum();
 
-        return new CartDTO(lines, itemCount, total, List.of());
+        return new CartDTO(lines, itemCount, total, notices);
 
 
     }
