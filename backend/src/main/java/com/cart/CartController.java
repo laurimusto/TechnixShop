@@ -68,12 +68,13 @@ public class CartController {
     }
 
     // httpOnly: js can't read the token, so an xss bug can't steal someone's cart.
-    // path "/": login (merge) and checkout need the guest token too, not only /cart
+    // lax, not strict: someone coming from a google link still sees their cart (safe because GET never changes state).
+    // path "/": checkout needs the guest token too, not only /cart
     private ResponseCookie buildCartCookie(String value, Duration maxAge) {
         return ResponseCookie.from(CART_COOKIE, value)
                 .httpOnly(true)
                 .secure(true)
-                .sameSite("Strict")
+                .sameSite("Lax")
                 .path("/")
                 .maxAge(maxAge)
                 .build();

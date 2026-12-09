@@ -1,6 +1,7 @@
 package com.cart;
 
 import com.dto.product.ProductResponseDTO;
+import com.exception.InsufficientStockException;
 import com.exception.ResourceNotFoundException;
 import com.security.TokenHashing;
 import com.service.ProductService;
@@ -44,9 +45,7 @@ public class CartServiceImpl implements CartService {
     @Override
     public CartResult addItem(Long userId, String rawGuestToken, AddItemRequestDTO request) {
         // unknown product = 404 here, instead of a null product in toCartDto or an fk error on commit
-        if (productService.findByIds(List.of(request.productId())).isEmpty()) {
-            throw new ResourceNotFoundException("Product not found");
-        }
+        ProductResponseDTO product = findProduct(request.productId());
         Optional<Cart> cartFound = findCart(userId, rawGuestToken);
         String newGuestToken = null;
         Cart cart;
@@ -61,6 +60,10 @@ public class CartServiceImpl implements CartService {
         Optional<CartItem> existingItem = cart.getItems().stream()
                 .filter(item -> item.getProductId().equals(request.productId()))
                 .findFirst();
+
+        // check what the line ends up with (already in cart + new), not only the request amount
+        int resultingQuantity = existingItem.map(CartItem::getQuantity).orElse(0) + request.quantity();
+        checkStock(product, resultingQuantity);
 
         // same product again raises the quantity, a second row would break UNIQUE (cart_id, product_id)
         if (existingItem.isPresent()) {
@@ -82,6 +85,7 @@ public class CartServiceImpl implements CartService {
                 .filter(item -> item.getProductId().equals(productId))
                 .findFirst();
         if (existingItem.isEmpty()) throw new ResourceNotFoundException("Item not found!");
+        checkStock(findProduct(productId), quantity);
         existingItem.get().changeQuantity(quantity);
 
         return new CartResult(toCartDto(foundCart.get()), null, false);
@@ -96,6 +100,19 @@ public class CartServiceImpl implements CartService {
         foundCart.get().getItems().removeIf(item -> item.getProductId().equals(productId));
 
         return new CartResult(toCartDto(foundCart.get()), null, false);
+    }
+
+    private ProductResponseDTO findProduct(Long productId) {
+        return productService.findByIds(List.of(productId)).stream()
+                .findFirst()
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found"));
+    }
+
+    // ux only, nothing is reserved. checkout checks stock again with a lock, that's the real oversell guard
+    private void checkStock(ProductResponseDTO product, int quantity) {
+        if (quantity > product.stockQuantity()) {
+            throw new InsufficientStockException("Only " + product.stockQuantity() + " left in stock");
+        }
     }
 
     private Optional<Cart> findCart(Long userId, String rawGuestToken) {
