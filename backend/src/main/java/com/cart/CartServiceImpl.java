@@ -192,6 +192,8 @@ public class CartServiceImpl implements CartService {
                 .map(item -> {
                     ProductResponseDTO product = products.get(item.getProductId());
                     BigDecimal lineTotal = product.price().multiply(BigDecimal.valueOf(item.getQuantity()));
+                    // stock can drop while it sits in the cart. flag it, don't clamp: GET must not change data
+                    boolean available = item.getQuantity() <= product.stockQuantity();
                     return new CartLineDTO(
                             product.productId(),
                             product.name(),
@@ -199,9 +201,16 @@ public class CartServiceImpl implements CartService {
                             product.price(),
                             item.getQuantity(),
                             lineTotal,
-                            product.stockQuantity());
+                            product.stockQuantity(),
+                            available);
                 })
                 .toList();
+
+        // copy: notices from the merge can be List.of(), which can't be added to
+        List<String> allNotices = new ArrayList<>(notices);
+        lines.stream()
+                .filter(line -> !line.available())
+                .forEach(line -> allNotices.add(stockNotice(line)));
 
         BigDecimal total = lines.stream()
                 .map(CartLineDTO::lineTotal)
@@ -211,9 +220,14 @@ public class CartServiceImpl implements CartService {
                 .mapToInt(CartLineDTO::quantity)
                 .sum();
 
-        return new CartDTO(lines, itemCount, total, notices);
+        return new CartDTO(lines, itemCount, total, allNotices);
+    }
 
-
+    private String stockNotice(CartLineDTO line) {
+        if (line.stockQuantity() <= 0) {
+            return line.name() + " is out of stock";
+        }
+        return "Only " + line.stockQuantity() + " of " + line.name() + " left";
     }
 
     // one query for all products in the cart, then look each line up by id
